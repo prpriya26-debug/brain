@@ -1,0 +1,6 @@
+brain_tumour.txt
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
