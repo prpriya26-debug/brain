@@ -1,0 +1,21 @@
+{
+  "classes": [
+    "glioma",
+    "meningioma",
+    "notumor",
+    "pituitary"
+  ],
+  "seed": 4207,
+  "epoch": 12,
+  "val_loss": 0.19186019897460938,
+  "val_accuracy": 0.9332706928253174,
+  "split_sha256": "60d52927691fb531ef1fab42b956be8897ca87be18eb2e744c9a5f61ffb0b9d1",
+  "python": "3.13.1",
+  "packages": {
+    "tensorflow": "2.20.0",
+    "keras": "3.14.1",
+    "numpy": "2.4.6",
+    "pillow": "10.4.0",
+    "scikit-learn": "1.6.1"
+  }
+}

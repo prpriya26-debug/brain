@@ -1,0 +1,26 @@
+{
+  "fit": {
+    "glioma": 1056,
+    "meningioma": 984,
+    "notumor": 1060,
+    "pituitary": 1152
+  },
+  "val": {
+    "glioma": 265,
+    "meningioma": 246,
+    "notumor": 265,
+    "pituitary": 288
+  },
+  "test": {
+    "glioma": 299,
+    "meningioma": 300,
+    "notumor": 381,
+    "pituitary": 300
+  },
+  "excluded": {
+    "glioma": 1,
+    "meningioma": 114,
+    "notumor": 294,
+    "pituitary": 17
+  }
+}

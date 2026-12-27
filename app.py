@@ -4,12 +4,12 @@ app.py — Brain Tumor MRI Classification — Streamlit Web Application
 Run with:  streamlit run app.py
 """
 
-import os
+from html import escape
+import json
 import numpy as np
 import streamlit as st
 from PIL import Image
-import tensorflow as tf
-from tensorflow.keras.models import load_model
+from pipeline import CLASSES as CLASS_NAMES, MODELS, REPORT, NAMES, decode, preprocess_image, predict, load_checkpoint
 
 # ──────────────────────────────────────────────────────────────
 # Page Config — must be first Streamlit call
@@ -120,30 +120,10 @@ st.markdown("""
 # ──────────────────────────────────────────────────────────────
 # Constants & Helpers
 # ──────────────────────────────────────────────────────────────
-MODEL_PATHS = {
-    "Transfer Learning (MobileNetV2) — Recommended": os.path.join("models", "transfer_model.h5"),
-    "Custom CNN (From Scratch)":                      os.path.join("models", "custom_cnn.h5"),
-}
-
-
-def get_class_names():
-    """
-    Detect class names in the exact alphabetical order Keras
-    flow_from_directory uses during training. Falls back to
-    known default if the data folder is not present.
-    """
-    train_dir = os.path.join('data', 'Training')
-    if os.path.exists(train_dir):
-        classes = sorted([
-            d for d in os.listdir(train_dir)
-            if os.path.isdir(os.path.join(train_dir, d))
-        ])
-        if classes:
-            return classes
-    return ["glioma", "meningioma", "notumor", "pituitary"]   # alphabetical fallback
-
-
-CLASS_NAMES = get_class_names()
+selection = REPORT / "selection.json"
+winner = json.loads(selection.read_text())["selected"] if selection.exists() else "transfer_model"
+MODEL_PATHS = {NAMES[key]: MODELS / f"{key}.h5"
+               for key in sorted(NAMES, key=lambda key: key != winner)}
 
 TUMOR_INFO = {
     "glioma": {
@@ -171,28 +151,17 @@ TUMOR_INFO = {
         ),
     },
     "notumor": {
-        "css": "t-notumor", "icon": "🟢", "full": "No Tumor Detected",
+        "css": "t-notumor", "icon": "🟢", "full": "No tumor",
         "desc": (
-            "The MRI scan does not show evidence of a brain tumor. "
-            "Normal brain tissue patterns are present."
+            "This is the no-tumor category in the training dataset. The model cannot rule out disease."
         ),
     },
 }
 
-IMG_SIZE = (224, 224)
-
-
 @st.cache_resource(show_spinner=False)
-def load_cached_model(path):
-    """Load and cache a Keras model from disk."""
-    return load_model(path)
-
-
-def preprocess_image(image: Image.Image) -> np.ndarray:
-    """Resize to 224×224, convert to RGB, normalize to [0,1], add batch dim."""
-    img = image.convert("RGB").resize(IMG_SIZE)
-    arr = np.array(img, dtype=np.float32) / 255.0
-    return np.expand_dims(arr, axis=0)   # (1, 224, 224, 3)
+def load_cached_model(path, modified):
+    """A new checkpoint timestamp invalidates the cached model."""
+    return load_checkpoint(path)
 
 
 def render_confidence_bars(probs: np.ndarray, class_names: list, top_idx: int) -> str:
@@ -226,15 +195,15 @@ with st.sidebar:
     selected_model_name = st.selectbox(
         "Choose a model:",
         list(MODEL_PATHS.keys()),
-        help="Transfer Learning (MobileNetV2) generally achieves higher accuracy.",
+        help="The first model was selected using validation results.",
     )
 
     model_path  = MODEL_PATHS[selected_model_name]
-    badge_class = "badge-transfer" if "Transfer" in selected_model_name else "badge-cnn"
-    badge_text  = "Pre-trained"    if "Transfer" in selected_model_name else "Custom"
+    badge_class = "badge-transfer" if "MobileNetV2" in selected_model_name else "badge-cnn"
+    badge_text  = "Pre-trained"    if "MobileNetV2" in selected_model_name else "Custom"
     st.markdown(f'<span class="model-badge {badge_class}">{badge_text}</span>', unsafe_allow_html=True)
 
-    if os.path.exists(model_path):
+    if model_path.exists():
         st.success("✅ Model file found")
     else:
         st.error(f"❌ Model not found:\n`{model_path}`\n\nRun `python train.py` first.")
@@ -270,10 +239,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ── Training-in-progress warning ──
-if not os.path.exists(os.path.join("models", "transfer_model.h5")) or \
-   not os.path.exists(os.path.join("models", "custom_cnn.h5")):
-    st.warning("⚠️ One or more model files are missing. Run `python train.py` first.")
-
 col_upload, col_result = st.columns([1, 1], gap="large")
 
 with col_upload:
@@ -284,12 +249,16 @@ with col_upload:
         help="Supported formats: JPG, JPEG, PNG"
     )
 
-    if uploaded_file:
-        image = Image.open(uploaded_file)
-        st.image(image, caption="Uploaded MRI Scan", use_column_width=True)
+    if uploaded_file is not None:
+        try:
+            image = decode(uploaded_file)
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+            st.error("Upload a readable JPEG or PNG image of at most 16 megapixels.")
+            st.stop()
+        st.image(image, caption="Uploaded MRI Scan", use_container_width=True)
         st.markdown(
             f'<div style="color:#64748b;font-size:0.82rem;margin-top:4px">'
-            f'📁 {uploaded_file.name} &nbsp;|&nbsp; '
+            f'📁 {escape(uploaded_file.name)} &nbsp;|&nbsp; '
             f'📐 {image.size[0]} × {image.size[1]} px'
             f'</div>',
             unsafe_allow_html=True
@@ -312,7 +281,7 @@ with col_result:
         """, unsafe_allow_html=True)
 
     else:
-        if not os.path.exists(model_path):
+        if not model_path.exists():
             st.error(
                 f"Cannot run prediction: model not found at `{model_path}`. "
                 "Run `python train.py` to train the models first."
@@ -320,9 +289,9 @@ with col_result:
         else:
             with st.spinner("🔄 Analyzing MRI scan..."):
                 try:
-                    model     = load_cached_model(model_path)
+                    model     = load_cached_model(model_path, model_path.stat().st_mtime_ns)
                     img_array = preprocess_image(image)
-                    probs     = model.predict(img_array, verbose=0)[0]
+                    probs     = predict(model, img_array)[0]
                     top_idx   = int(np.argmax(probs))
                     top_class = CLASS_NAMES[top_idx]
                     top_conf  = float(probs[top_idx])
@@ -335,21 +304,20 @@ with col_result:
                     # ── Low-confidence warning ──
                     if top_conf < 0.50:
                         st.warning(
-                            "⚠️ **Low confidence prediction** — the model is uncertain. "
-                            "This usually means the model is still training or needs retraining. "
-                            "Wait for `python train.py` to finish, then restart the app."
+                            "Low model confidence. No class received a score of 50% or more."
                         )
 
                     # ── Result Box ──
                     result_css = "result-notumor" if top_class == "notumor" else "result-tumor"
                     result_html = (
                         f'<div class="result-box {result_css}">'
-                        f'<div style="font-size:1rem;letter-spacing:0.05em;text-transform:uppercase;opacity:0.7;">Diagnosis</div>'
+                        f'<div style="font-size:1rem;letter-spacing:0.05em;text-transform:uppercase;opacity:0.7;">Model prediction</div>'
                         f'<div class="label">{icon_label}</div>'
-                        f'<div class="conf">Confidence: <b>{conf_pct}%</b></div>'
+                        f'<div class="conf">Model confidence: <b>{conf_pct}%</b></div>'
                         f'</div>'
                     )
                     st.markdown(result_html, unsafe_allow_html=True)
+                    st.caption("Educational use only. Model scores are not a medical diagnosis.")
 
                     # ── Confidence Bars ──
                     st.markdown("#### 📊 Class Probabilities")
@@ -366,12 +334,12 @@ with col_result:
                             p_str    = "{:.6f}".format(p)
                             st.text(f"[{i}] {cls_pad} {p_str}{marker}")
                         st.caption(
-                            "Class order (alphabetical from data/Training): " + str(CLASS_NAMES) + "\n"
+                            "Saved class order: " + str(CLASS_NAMES) + "\n"
                             "Model input shape: " + str(model.input_shape)
                         )
 
                     # ── Tumor Information ──
-                    st.markdown("#### 📖 About This Finding")
+                    st.markdown("#### 📖 About This Class")
                     st.markdown(
                         f'<div class="tumor-info {info["css"]}">'
                         f'<b>{info["icon"]} {info["full"]}</b><br><br>'

@@ -1,268 +1,153 @@
-# Brain Tumor MRI Classification
+# Brain Tumor MRI Image Classification
 
-A deep learning project that classifies brain MRI scans into 4 tumor categories using a **custom CNN** and **Transfer Learning (MobileNetV2)**, built with TensorFlow/Keras and deployed via a Streamlit web application.
+Can a small convolutional network trained from scratch match a pretrained model on brain MRI images? This project compares a **custom CNN** with **MobileNetV2** on four labels — glioma, meningioma, no tumor and pituitary tumor. Both trained models are included, so you can try them in Streamlit without training them first.
 
----
+**MobileNetV2 classified 1,099 of 1,280 test images correctly (85.86%).** The custom CNN classified 1,076 correctly (84.06%) and processed images faster in the batch evaluation. Meningioma was the hardest class for both models.
 
-## Table of Contents
+> **Educational use only.** The app displays model predictions. A high score does not confirm a diagnosis, and a “no tumor” prediction cannot rule out disease.
 
-- [Overview](#overview)
-- [Dataset](#dataset)
-- [Project Structure](#project-structure)
-- [Model Architecture](#model-architecture)
-- [Data Augmentation](#data-augmentation)
-- [Setup and Installation](#setup-and-installation)
-- [Usage](#usage)
-- [Recorded Training Results](#recorded-training-results)
-- [Notes](#notes)
+[Run the app](#run-the-app) · [Compare results](#test-results) · [Explore the data](#dataset-and-preprocessing) · [Reproduce the evaluation](#reproduce-the-evaluation)
 
----
+![One MRI example from each of the four training categories](results/samples.png)
 
-## Overview
+## Run the app
 
-This project implements an end-to-end brain tumor MRI classification pipeline:
+Use Python 3.13. Open PowerShell in the project folder containing `app.py` and run these commands.
 
-- **Custom CNN** — A convolutional network built from scratch with BatchNormalization and Dropout
-- **Transfer Learning (MobileNetV2)** — Pre-trained on ImageNet, fine-tuned for tumor classification
-- **Model Comparison** — Side-by-side evaluation of both models with metrics and charts
-- **Streamlit Web App** — Interactive UI for real-time MRI upload and prediction
-
----
-
-## Dataset
-
-The dataset contains brain MRI scans organized into 4 classes across Training and Testing splits:
-
-| Class | Description |
-|-------|-------------|
-| `glioma` | Glioma tumor |
-| `meningioma` | Meningioma tumor |
-| `notumor` | No tumor detected |
-| `pituitary` | Pituitary tumor |
-
-**Directory Structure:**
-
-```
-data/
-    Training/
-        glioma/
-        meningioma/
-        notumor/
-        pituitary/
-    Testing/
-        glioma/
-        meningioma/
-        notumor/
-        pituitary/
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Dataset source: [Kaggle - Brain Tumor MRI Dataset](https://www.kaggle.com/datasets/masoudnickparvar/brain-tumor-mri-dataset)
+1. Open the local URL printed by Streamlit. The sidebar defaults to MobileNetV2.
+2. Upload a JPG, JPEG or PNG image of up to 16 megapixels. For a quick demo, choose a file from `data/Testing/`.
+3. Review the preview, predicted label, confidence and scores for all four classes. Switch models in the sidebar to compare predictions on the same image.
 
----
+The app flags a top score below 50% as low confidence. This threshold is a display rule. The scores have not been calibrated as clinical probabilities.
 
-## Project Structure
+Keep each `.h5` file beside its matching `.json` file in `models/`. The JSON records the class order and training details. The app reads its default model from [selection.json](results/selection.json). It can run without the dataset or image cache.
 
-```
-Brain_tumor/
-    data/                    MRI image dataset (Training and Testing)
-    models/
-        custom_cnn.h5        Trained Custom CNN model
-        transfer_model.h5    Trained MobileNetV2 model (fine-tuned)
-    train.py                 Training script (Custom CNN + Transfer Learning + Fine-Tuning)
-    evaluate.py              Evaluation script (both models, metrics, confusion matrix)
-    compare_models.py        Side-by-side model comparison with charts
-    app.py                   Streamlit web application
-    requirements.txt         Python dependencies
-    .gitignore               Excludes local-only files
-    .gitattributes           Git LFS rules for model checkpoints
-    README.md
-```
+## Test results
 
----
+Both exported models were evaluated on the same 1,280 images. Weighted scores account for the number of examples in each class. Macro F1 gives each class equal weight.
 
-## Model Architecture
+| Model | Correct | Accuracy | Weighted precision | Weighted recall | Weighted F1 | Macro F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Custom CNN | 1,076 | 84.06% | 83.86% | 84.06% | 83.55% | 83.31% |
+| MobileNetV2 | 1,099 | **85.86%** | **85.62%** | **85.86%** | **85.56%** | **85.10%** |
 
-### Transfer Learning Model — MobileNetV2 (Recommended)
+### Which model should I use?
 
-```
-MobileNetV2 (ImageNet weights)
-    Frozen base layers during initial training
-    Top 30 layers unfrozen during fine-tuning
-    --> GlobalAveragePooling2D
-    --> Dense(256, relu)
-    --> BatchNormalization
-    --> Dropout(0.5)
-    --> Dense(128, relu)
-    --> Dropout(0.3)
-    --> Dense(4, softmax)
-```
+- **MobileNetV2** is the default because its validation macro F1 was 94.65%, compared with 93.14% for the CNN. Selection happens before test evaluation. Ties are resolved by the lowest class recall, then accuracy.
+- **Custom CNN** uses a smaller checkpoint (1.63 MiB versus 9.61 MiB) and averaged 2.04 ms per image versus 23.02 ms for MobileNetV2. These measurements include reading cached batches of up to 32 images after warm-up. Single-upload response time will vary by machine.
 
-- Input size: 224 x 224 x 3
-- Optimizer: Adam (lr=0.001 initial, lr=1e-5 fine-tuning)
-- Loss: Categorical Crossentropy
+### Which classes were most often missed?
 
-### Custom CNN (From Scratch)
+Recall measures the fraction of images in each category that the model classified correctly.
 
-```
-Conv2D(32)  --> BatchNorm --> MaxPool
-Conv2D(64)  --> BatchNorm --> MaxPool
-Conv2D(128) --> BatchNorm --> MaxPool
-Conv2D(256) --> BatchNorm --> MaxPool
-    --> Flatten
-    --> Dense(256, relu) --> BatchNorm --> Dropout(0.5)
-    --> Dense(4, softmax)
-```
+| Actual class | Test images | CNN recall | MobileNetV2 recall |
+|---|---:|---:|---:|
+| Glioma | 299 | **82.27%** | 81.61% |
+| Meningioma | 300 | 61.00% | **67.33%** |
+| No tumor | 381 | 92.39% | **95.54%** |
+| Pituitary tumor | 300 | **98.33%** | 96.33% |
 
----
+MobileNetV2 missed 98 of 300 meningioma images. It labeled 43 as no tumor, 38 as pituitary tumor and 17 as glioma. The CNN missed 117 meningioma images, including 74 labeled no tumor.
 
-## Data Augmentation
+In the confusion matrices, rows are dataset labels and columns are predictions. The diagonal counts correct predictions.
 
-Applied to the training set to improve generalization:
+| Custom CNN | MobileNetV2 |
+|:---:|:---:|
+| ![CNN confusion matrix](results/custom_cnn_matrix.png) | ![MobileNetV2 confusion matrix](results/transfer_model_matrix.png) |
 
-| Augmentation       | Value         |
-|--------------------|---------------|
-| Rotation           | +/- 20 degrees |
-| Width Shift        | 10%           |
-| Height Shift       | 10%           |
-| Zoom               | 10%           |
-| Horizontal Flip    | Enabled       |
-| Vertical Flip      | Enabled       |
-| Brightness Range   | 0.8 to 1.2    |
-| Pixel Normalization| 0 to 1 (rescale 1/255) |
+[Full per-class metrics](results/test.json) · [Model comparison](results/comparison.md)
 
----
+## Dataset and preprocessing
 
-## Setup and Installation
+The supplied **Tumour(updated)** dataset is attributed to the [Brain Tumor MRI Dataset on Kaggle](https://www.kaggle.com/datasets/masoudnickparvar/brain-tumor-mri-dataset). The 7,022 source images span 382 resolutions in the training folder and 193 in the testing folder.
 
-### Prerequisites
+![Image counts by category in the original Training and Testing folders](results/distribution.png)
 
-- Python 3.8 or higher
-- pip
+The first two columns of counts describe the original folders. The last three show the images used after duplicate removal.
 
-### Install Dependencies
+| Category | Original training | Original testing | Fitting | Validation | Test |
+|---|---:|---:|---:|---:|---:|
+| Glioma | 1,321 | 300 | 1,056 | 265 | 299 |
+| Meningioma | 1,339 | 305 | 984 | 246 | 300 |
+| No tumor | 1,595 | 405 | 1,060 | 265 | 381 |
+| Pituitary tumor | 1,457 | 300 | 1,152 | 288 | 300 |
+| **Total** | **5,712** | **1,310** | **4,252** | **1,064** | **1,280** |
 
-```bash
-pip install -r requirements.txt
-```
+1. **Prepare images.** [The shared pipeline](pipeline.py) converts each image to RGB, resizes it to 224 × 224 using nearest-neighbor sampling and scales pixels to the range 0–1.
+2. **Remove repeats.** [The preparation script](prepare.py) keeps one copy of each resized image, prioritizing the original testing folder. It excludes 426 files without deleting the originals. It checks for identical pixels at both source and input resolutions.
+3. **Split by class.** The script reserves 20% of the remaining training images for validation using stratified sampling and seed 4207. [The split manifest](split_v1.csv) records each file's assignment.
+4. **Augment fitting images only.** Each model sees the original and one augmented view of every fitting image, yielding 8,504 examples. Transformations include rotation, horizontal and vertical flips, shifts, zoom and brightness changes.
 
-### Dependencies
+**Evaluation limits.** The dataset lacks patient identifiers, so different slices from one patient may appear in more than one split. The original test folder was also inspected during an earlier project review. The scores describe this dataset and do not establish performance on patients from other sources.
 
-| Package        | Purpose                          |
-|----------------|----------------------------------|
-| tensorflow     | Model building and training      |
-| numpy          | Numerical operations             |
-| matplotlib     | Accuracy and loss curve plots    |
-| seaborn        | Confusion matrix visualization   |
-| scikit-learn   | Evaluation metrics               |
-| streamlit      | Web application interface        |
-| pillow         | Image processing                 |
+## Model design and training
 
----
+Both models accept 224 × 224 RGB inputs and return four softmax scores. TensorFlow and Keras handle training, scikit-learn computes classification metrics, Matplotlib generates plots and Streamlit serves the interface. See [requirements.txt](requirements.txt) for pinned versions.
 
-## Usage
+| Component | Custom CNN | MobileNetV2 |
+|---|---|---|
+| Feature extraction | Internal resize to 64 × 64, then three convolution blocks with 16, 32 and 64 filters | Frozen ImageNet backbone with the original classifier removed |
+| Processing | Batch normalization, ReLU and max pooling in each block | Internal scaling to −1 through 1 and global average pooling |
+| Classifier | Flatten, 96-unit dense layer, 40% dropout | Batch normalization, 30% dropout, 128-unit dense layer, 35% dropout |
+| Training budget | Up to 12 epochs | Up to 18 epochs |
 
-Run all commands from the project root directory.
+Both use Adam with a learning rate of 0.001, sparse categorical cross-entropy and batches of 48. Each model has its own checkpoint. Training stops after three epochs without a reduction in validation loss. The script reloads the minimum-loss checkpoint before exporting each complete model.
 
-### 1. Train the Models
+### Training history
 
-```bash
-python train.py
+The accuracy and loss columns below refer to the selected epoch. MobileNetV2 ran for eight epochs and kept the weights from epoch five.
+
+| Model | Epochs run | Selected epoch | Training accuracy | Validation accuracy | Validation loss |
+|---|---:|---:|---:|---:|---:|
+| Custom CNN | 12 | 12 | 88.35% | 93.33% | 0.1919 |
+| MobileNetV2 | 8 | 5 | 93.03% | 94.74% | 0.1446 |
+
+![Custom CNN training and validation accuracy and loss over 12 epochs](results/custom_cnn.png)
+
+![MobileNetV2 training and validation accuracy and loss over 8 epochs](results/transfer_model.png)
+
+[CNN training log](results/custom_cnn.csv) · [MobileNetV2 training log](results/transfer_model.csv)
+
+## Reproduce the evaluation
+
+After installing the dependencies, run these commands in the project root. The first command rebuilds the local image cache and split manifest from `data/`. Allow about 1.1 GB for the cache. Evaluation checks that the manifest matches the one recorded for each checkpoint.
+
+```powershell
+.\.venv\Scripts\python.exe prepare.py
+.\.venv\Scripts\python.exe evaluate.py
+.\.venv\Scripts\python.exe compare_models.py
 ```
 
-Control which steps run using the flags at the top of `train.py`:
+### Retrain both classifiers
 
-| Flag                  | Default | Description                                    |
-|-----------------------|---------|------------------------------------------------|
-| `SHOW_DATASET_OVERVIEW` | True | Display sample images, per-split class counts, class distribution, and source image resolutions |
-| `RUN_PREPROCESSING`    | True  | Load and augment training data                 |
-| `BUILD_MODEL`          | True  | Build and train the Custom CNN                 |
-| `BUILD_TRANSFER_MODEL` | True  | Build and train MobileNetV2 transfer model     |
-| `FINE_TUNE_TRANSFER`   | True  | Unfreeze top layers and fine-tune transfer model|
+To repeat the experiment, run the commands below **after preparation**. Training replaces the supplied checkpoints and histories, so keep a copy if you want to preserve the original results. The first MobileNetV2 run needs internet access if the ImageNet weights are not already cached.
 
-Training features:
-- Full data augmentation pipeline
-- 80/20 train/validation split
-- EarlyStopping (patience=3) monitoring val_loss
-- ModelCheckpoint saves the best model per run
-- Live progress monitor prints epoch timestamps, accuracy, loss, elapsed time, and ETA
-
-### 2. Evaluate Both Models
-
-```bash
-python evaluate.py
+```powershell
+.\.venv\Scripts\python.exe explore.py
+.\.venv\Scripts\python.exe train.py
+.\.venv\Scripts\python.exe evaluate.py
+.\.venv\Scripts\python.exe compare_models.py
 ```
 
-Output for each model:
-- Test accuracy
-- Classification report (precision, recall, F1-score per class)
-- Confusion matrix heatmap
-- Side-by-side comparison chart
+## Project structure
 
-### 3. Compare Models
-
-```bash
-python compare_models.py
+```text
+data/                 Original Training and Testing folders
+models/               Trained H5 models and matching JSON metadata
+results/              Metrics, histories, plots and model selection
+split_v1.csv          Image assignments and duplicate checks
+pipeline.py           Shared image handling, labels and inference
+prepare.py            Dataset split and image cache
+explore.py            Sample images and class distribution
+train.py              Model construction, training and export
+evaluate.py           Validation selection, test metrics and matrices
+compare_models.py     Performance and efficiency comparison
+app.py                Streamlit interface
+requirements.txt      Python dependencies
 ```
-
-Output:
-- Per-class classification reports
-- Side-by-side confusion matrices
-- Grouped bar chart comparing accuracy, precision, recall, and F1-score
-- Inference time per image and the fastest model on the current machine
-- Final recommendation based on test accuracy, with weighted F1 and speed shown for context
-
-### 4. Launch the Web Application
-
-```bash
-python -m streamlit run app.py
-```
-
-The app opens in a browser where you can:
-- Select the model from the sidebar (Custom CNN or MobileNetV2)
-- Upload a brain MRI image (JPG, JPEG, PNG)
-- View the predicted tumor class and confidence score
-- See probability bars for all 4 classes
-- Read a description of the predicted tumor type
-
----
-
-## Recorded Training Results
-
-The figures below are training and validation accuracy recorded during one run; they are not test-set results. Run `python evaluate.py` or `python compare_models.py` to calculate performance on the held-out `data/Testing/` split.
-
-### Training and Validation Accuracy
-
-| Model                        | Training Accuracy | Validation Accuracy | Notes                        |
-|------------------------------|:-----------------:|:-------------------:|------------------------------|
-| Custom CNN                   | 86.06%            | 74.85%              | EarlyStopping at Epoch 7     |
-| Transfer Learning (MobileNetV2) | 89.46%         | 79.76%              | Initial training stage       |
-| Transfer + Fine-Tuning       | 90.11%            | 77.74%              | Fine-tuning stage; top 30 base-model layers trainable, Adam lr=1e-5 |
-
-### Training Callbacks Used
-
-- **EarlyStopping** — monitors `val_loss`, patience=3, restores best weights
-- **ModelCheckpoint** — saves best model based on `val_accuracy`
-- **TrainingMonitor** (custom) — prints live progress, timestamps, ETA per epoch
-
-### Saved Models
-
-| File                    | Size     | Description                     |
-|-------------------------|----------|---------------------------------|
-| `models/custom_cnn.h5`  | ~113 MiB | Best custom CNN checkpoint          |
-| `models/transfer_model.h5` | ~25 MiB | MobileNetV2 checkpoint; the same file is used for initial training and fine-tuning |
-
----
-
-## Notes
-
-- Run all commands from the project root directory (`Brain_tumor/`)
-- Ensure `data/Training/` and `data/Testing/` exist before running `train.py`, `evaluate.py`, or `compare_models.py`
-- The `models/` directory is created automatically during training
-- The Streamlit app only requires the `models/` folder — no dataset needed to run predictions
-- When sharing the project, include the `models/` folder to avoid retraining
-- Close matplotlib graph windows when they appear to allow the script to continue
-
-### GitHub files
-
-- Large model checkpoints use Git LFS; MRI images remain regular Git files.
-- `brain_tumour.txt` and generated Python cache files are excluded from version control.
